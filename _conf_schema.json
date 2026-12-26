@@ -1,0 +1,172 @@
+{
+  "base_url": {
+    "description": "ShitBotUltra Core 地址",
+    "type": "string",
+    "default": "http://127.0.0.1:8080",
+    "hint": "例如 http://127.0.0.1:8080 或 https://sbu.example.com（不要包含路径、查询参数或账号密码）",
+    "obvious_hint": true
+  },
+  "admin_token": {
+    "description": "ShitBotUltra 管理 Token",
+    "type": "string",
+    "default": "",
+    "hint": "非本机回环访问必填，且 Core 会拒绝默认口令 admin123。若留空，将尝试从 token_env 指定的环境变量读取；本机回环可留空。",
+    "obvious_hint": true
+  },
+  "token_env": {
+    "description": "管理 Token 环境变量名",
+    "type": "string",
+    "default": "SBU_ADMIN_TOKEN",
+    "hint": "推荐通过环境变量注入 Token，避免明文保存在插件配置文件中。"
+  },
+  "client_name": {
+    "description": "X-SBU-Client 请求标识",
+    "type": "string",
+    "default": "sbu-astrbot",
+    "hint": "必须匹配 ^sbu([-/][a-zA-Z0-9_.-]{1,32})?$"
+  },
+  "default_network_id": {
+    "description": "默认服务器群组/网络 ID",
+    "type": "string",
+    "default": "",
+    "hint": "留空时自动选择 Core 返回的第一个群组。"
+  },
+  "default_node_id": {
+    "description": "默认游戏节点 ID",
+    "type": "string",
+    "default": "",
+    "hint": "执行 /sbu tps、/sbu say、/sbu cmd 或背包实时读取时默认使用的节点 ID；留空时自动选择默认群组的首个节点。"
+  },
+  "default_server_id": {
+    "description": "默认服务器 ID（用于背包查询）",
+    "type": "string",
+    "default": "",
+    "hint": "留空时自动使用目标节点的 server_id。"
+  },
+  "request_timeout_seconds": {
+    "description": "普通请求超时（秒）",
+    "type": "int",
+    "default": 10,
+    "hint": "建议 3–30 秒"
+  },
+  "action_timeout_seconds": {
+    "description": "游戏节点动作超时（秒）",
+    "type": "int",
+    "default": 15,
+    "hint": "涉及聊天、踢人、命令等动作时超时返回 RESULT_UNKNOWN，插件绝不会自动重试。"
+  },
+  "render_timeout_seconds": {
+    "description": "图片渲染超时（秒）",
+    "type": "int",
+    "default": 30,
+    "hint": "建议 10–90 秒"
+  },
+  "enable_llm_tools": {
+    "description": "启用只读 LLM Tools",
+    "type": "bool",
+    "default": true,
+    "hint": "注册只读查询工具（状态、群组、在线玩家、绑定、背包、TPS），不包含踢人或控制台命令等高危工具。"
+  },
+  "enable_write_actions": {
+    "description": "允许管理写入指令（绑定/解绑/黑名单/喊话）",
+    "type": "bool",
+    "default": false,
+    "hint": "开启后仅 AstrBot 管理员或 admin_user_ids 中的用户可执行绑定、解绑、黑名单和服内喊话。"
+  },
+  "enable_admin_commands": {
+    "description": "允许高危节点指令（控制台命令/踢人）",
+    "type": "bool",
+    "default": false,
+    "hint": "默认关闭。开启后仍强制校验管理员身份，且超时不会自动重试。"
+  },
+  "admin_user_ids": {
+    "description": "额外允许执行管理指令的 scoped 用户标识",
+    "type": "list",
+    "default": [],
+    "hint": "格式为 platform_id:sender_id（例如 qq_main:USER_OPENID），或留空仅使用 AstrBot 内置管理员列表。"
+  },
+  "owner_platform_prefix": {
+    "description": "写入绑定时 owner.platform 前缀",
+    "type": "string",
+    "default": "astrbot",
+    "hint": "会拼接为 <prefix>.<platform_name>，确保与 SBU 原生 qq.official / onebot.v11 身份严格隔离。"
+  },
+  "online_template_id": {
+    "description": "在线列表渲染模板 ID",
+    "type": "string",
+    "default": "baizhou.online"
+  },
+  "profile_template_id": {
+    "description": "玩家资料渲染模板 ID",
+    "type": "string",
+    "default": "baizhou.profile"
+  },
+  "inventory_template_id": {
+    "description": "背包渲染模板 ID",
+    "type": "string",
+    "default": "ultra.inventory"
+  },
+  "performance_template_id": {
+    "description": "服务器性能渲染模板 ID",
+    "type": "string",
+    "default": "baizhou.performance"
+  },
+  "render_locale": {
+    "description": "图片渲染语言区域",
+    "type": "string",
+    "default": "zh-CN"
+  },
+  "enable_event_push": {
+    "description": "启用实时事件 WebSocket 订阅与推送",
+    "type": "bool",
+    "default": false,
+    "hint": "通过 POST /api/v1/ws/ticket 建连，不会把 Token 放进 URL。"
+  },
+  "notify_targets": {
+    "description": "事件推送目标 UMO 列表",
+    "type": "list",
+    "default": [],
+    "hint": "AstrBot unified_msg_origin 字符串，例如 qq_main:GroupMessage:123456789；可用 /sbu umo 查看当前会话的 UMO。"
+  },
+  "notify_node_events": {
+    "description": "推送节点上下线事件",
+    "type": "bool",
+    "default": true
+  },
+  "notify_player_events": {
+    "description": "推送玩家上下线事件（基于 players.changed 差量计算）",
+    "type": "bool",
+    "default": true
+  },
+  "notify_binding_events": {
+    "description": "推送绑定变更事件",
+    "type": "bool",
+    "default": false
+  },
+  "notify_blacklist_events": {
+    "description": "推送黑名单变更事件",
+    "type": "bool",
+    "default": false
+  },
+  "notify_error_events": {
+    "description": "推送异常告警（adapter.error / delivery.failed / kick.unconfirmed / render.failed）",
+    "type": "bool",
+    "default": true
+  },
+  "ws_reconnect_min_seconds": {
+    "description": "WebSocket 重连最小退避（秒）",
+    "type": "int",
+    "default": 2
+  },
+  "ws_reconnect_max_seconds": {
+    "description": "WebSocket 重连最大退避（秒）",
+    "type": "int",
+    "default": 60
+  },
+  "max_render_bytes": {
+    "description": "渲染图片最大下载字节数",
+    "type": "int",
+    "default": 16777216,
+    "hint": "默认 16 MiB"
+  }
+}

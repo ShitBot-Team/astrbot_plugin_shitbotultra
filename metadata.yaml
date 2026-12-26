@@ -1,0 +1,9 @@
+name: astrbot_plugin_shitbotultra
+display_name: ShitBotUltra 群服联动
+short_desc: 连接 ShitBotUltra Core，提供查服、绑定、背包、性能、渲染与实时事件推送。
+desc: 通过 ShitBotUltra Core 管理 API (HTTP + WebSocket ticket) 接入 Minecraft 群服管理能力，支持查服状态、服务器群组、在线玩家、绑定/解绑、黑名单、背包查询、TPS/性能遥测、模板图片渲染、只读 LLM Tools 以及实时事件主动推送。
+version: "1.0.0"
+author: ShitBot-Team
+repo: https://github.com/ShitBot-Team/ShitBotUltra
+category: game
+astrbot_version: ">=4.16,<5"
