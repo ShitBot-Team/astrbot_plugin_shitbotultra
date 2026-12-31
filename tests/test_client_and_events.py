@@ -10,6 +10,13 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 from websockets.asyncio.server import serve as ws_serve
 
+if __package__:
+    from ._bootstrap import ensure_plugin_package
+else:
+    from _bootstrap import ensure_plugin_package
+
+ensure_plugin_package()
+
 from astrbot_plugin_shitbotultra.sbu_client import (
     SBUClientSettings,
     SBUConfigError,
@@ -173,6 +180,66 @@ class TestShitBotUltraClient(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(captured, ["/api/v1/bindings/main%2Fsub/Steve%3Fa%3D1"])
 
+    async def test_node_action_timeout_is_never_retried(self) -> None:
+        calls = 0
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            raise httpx.ReadTimeout("timed out", request=request)
+
+        settings = SBUClientSettings(base_url="http://127.0.0.1:8080", admin_token="tok-12345678")
+        client = ShitBotUltraClient(settings, transport=httpx.MockTransport(handler))
+        try:
+            with self.assertRaises(SBUUnknownResultError):
+                await client.execute_node_action("survival", "command.execute", {"command": "save-all", "actor_id": "astrbot:1"})
+        finally:
+            await client.aclose()
+
+        self.assertEqual(calls, 1)
+
+    async def test_error_mapping_and_invalid_json_and_mime(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/api/v1/status":
+                return httpx.Response(200, content=b"{invalid json")
+            if request.url.path == "/api/v1/renders/resources/bad-mime":
+                return httpx.Response(200, content=b"<html>nope</html>", headers={"content-type": "text/html"})
+            if request.url.path == "/api/v1/ws/ticket":
+                return httpx.Response(200, json={})
+            if request.url.path == "/api/v1/groups/missing":
+                return httpx.Response(404, json={"error": {"code": "NOT_FOUND", "message": "group missing"}})
+            return httpx.Response(500)
+
+        client = ShitBotUltraClient(SBUClientSettings(base_url="http://127.0.0.1:8080"), transport=httpx.MockTransport(handler))
+        try:
+            with self.assertRaises(SBUError) as bad_json:
+                await client.get_status()
+            self.assertEqual(bad_json.exception.code, "INVALID_RESPONSE")
+
+            with self.assertRaises(SBUError) as bad_mime:
+                await client.download_render_resource("bad-mime")
+            self.assertEqual(bad_mime.exception.code, "INVALID_RESPONSE")
+
+            with self.assertRaises(SBUError) as missing_ticket:
+                await client.issue_ws_ticket()
+            self.assertEqual(missing_ticket.exception.code, "INVALID_RESPONSE")
+
+            with self.assertRaises(SBUError) as not_found:
+                await client.get_group("missing")
+            self.assertEqual(not_found.exception.code, "NOT_FOUND")
+            self.assertEqual(not_found.exception.status_code, 404)
+
+            with self.assertRaises(SBUError) as bad_owner:
+                await client.add_binding(
+                    network_id="main",
+                    player_name="Steve",
+                    identity_mode="offline",
+                    owner_platform="astrbot.qq",
+                )
+            self.assertEqual(bad_owner.exception.code, "INVALID_INPUT")
+        finally:
+            await client.aclose()
+
 
 class TestSBUEventSubscriber(unittest.IsolatedAsyncioTestCase):
     async def test_ws_ticket_cursor_telemetry_and_player_diff(self) -> None:
@@ -255,6 +322,63 @@ class TestSBUEventSubscriber(unittest.IsolatedAsyncioTestCase):
                 "[main] 玩家 Steve 离开了游戏",
             ],
         )
+
+    async def test_subscriber_compat_alerts_reset_and_error_events(self) -> None:
+        received: list[str] = []
+
+        def http_handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/api/v1/groups":
+                return httpx.Response(200, json={"items": [{"id": "main", "identity_mode": "offline", "nodes": []}]})
+            if request.url.path == "/api/v1/players":
+                return httpx.Response(200, json={"items": [{"player": {"name": "Steve"}, "online": True}]})
+            return httpx.Response(404)
+
+        async def on_notify(text: str) -> None:
+            received.append(text)
+
+        client = ShitBotUltraClient(SBUClientSettings(base_url="http://127.0.0.1:8080"), transport=httpx.MockTransport(http_handler))
+        sub = SBUEventSubscriber(
+            client,
+            EventPushOptions(
+                enabled=True,
+                notify_node_events=True,
+                notify_player_events=True,
+                notify_binding_events=True,
+                notify_blacklist_events=True,
+                notify_error_events=True,
+            ),
+            on_notify,
+        )
+        try:
+            await sub._handle_frame({"id": 1, "type": "node.incompatible", "data": {"node_id": "surv", "compatibility": {"message": "please update"}}})
+            await sub._handle_frame({"id": 2, "type": "node.outdated", "data": {"node_id": "surv", "compatibility": {"message": "0.3.0 available"}}})
+            await sub._handle_frame({"id": 3, "type": "node.disconnected", "data": {"node_id": "surv"}})
+            await sub._handle_frame({"id": 4, "type": "bindings.changed", "data": {"network_id": "main"}})
+            await sub._handle_frame({"id": 5, "type": "blacklist.changed", "data": {"network_id": "main"}})
+            await sub._handle_frame({"id": 6, "type": "adapter.error", "data": {"connection_id": "qq-main"}})
+            await sub._handle_frame({"id": 7, "type": "delivery.failed", "data": {"node_id": "surv", "error_code": "NODE_OFFLINE"}})
+            await sub._handle_frame({"id": 8, "type": "kick.unconfirmed", "data": {"node_id": "surv"}})
+            await sub._handle_frame({"id": 9, "type": "render.failed", "data": {"template_id": "baizhou.online"}})
+            await sub._handle_frame({"id": 10, "type": "reset", "data": {}})
+            # Ephemeral id=0 frames must never regress or advance cursor.
+            await sub._handle_frame({"id": 0, "type": "pong", "data": {}})
+            await sub._handle_frame({"id": 0, "type": "telemetry", "data": {"nodes": [{"id": "surv", "telemetry": {"tps": 20.0}}]}})
+            self.assertEqual(sub.last_event_id, 10)
+            self.assertEqual(sub.latest_node_telemetry["surv"]["tps"], 20.0)
+            self.assertEqual(sub._online_snapshots["main"], {"Steve"})
+        finally:
+            await client.aclose()
+
+        self.assertEqual(len(received), 9)
+        self.assertIn("版本不兼容", received[0])
+        self.assertIn("版本可更新", received[1])
+        self.assertIn("已断开", received[2])
+        self.assertIn("绑定/白名单", received[3])
+        self.assertIn("黑名单", received[4])
+        self.assertIn("适配器异常", received[5])
+        self.assertIn("投递失败", received[6])
+        self.assertIn("未获节点确认", received[7])
+        self.assertIn("渲染失败", received[8])
 
 
 if __name__ == "__main__":

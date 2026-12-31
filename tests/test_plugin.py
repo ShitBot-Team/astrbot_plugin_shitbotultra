@@ -12,6 +12,13 @@ from unittest.mock import AsyncMock
 import httpx
 import yaml
 
+if __package__:
+    from ._bootstrap import ensure_plugin_package
+else:
+    from _bootstrap import ensure_plugin_package
+
+ensure_plugin_package()
+
 from astrbot_plugin_shitbotultra.formatters import (
     build_scoped_owner,
     format_bytes,
@@ -305,6 +312,117 @@ class TestMainPlugin(unittest.IsolatedAsyncioTestCase):
             # LLM tool falls back to node telemetry when tps.read is absent
             tps_text = await plugin.tool_get_server_tps(say_ev)
             self.assertIn("TPS: 19.80", tps_text)
+        finally:
+            await plugin.terminate()
+
+    async def test_read_commands_admin_actions_render_image_and_llm_tools(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            path = request.url.path
+            if path == "/api/v1/status":
+                return httpx.Response(200, json={"version": "1.0.0", "state": "running"})
+            if path == "/api/v1/dashboard":
+                return httpx.Response(200, json={
+                    "connected_nodes": 1,
+                    "nodes": 1,
+                    "connected_adapters": 1,
+                    "enabled_adapters": 1,
+                    "adapters": 1,
+                    "counts": {"online": 1, "bound": 1, "whitelist_only": 0, "players": 2},
+                    "networks": [{"id": "main", "identity_mode": "offline", "counts": {"online": 1}, "connected": 1, "nodes": 1}],
+                })
+            if path == "/api/v1/groups":
+                return httpx.Response(200, json={
+                    "items": [{
+                        "id": "main",
+                        "name": "主服",
+                        "identity_mode": "offline",
+                        "whitelist_enabled": True,
+                        "blacklist_count": 1,
+                        "counts": {"online": 1, "bound": 1},
+                        "nodes": [{
+                            "id": "survival",
+                            "server_id": "survival",
+                            "connected": True,
+                            "allowed_actions": ["tps.read", "chat.send", "player.kick", "command.execute"],
+                            "capabilities": ["tps.read", "chat.send", "player.kick", "command.execute"],
+                        }],
+                    }],
+                })
+            if path == "/api/v1/players":
+                return httpx.Response(200, json={"items": [{"player": {"name": "Steve"}, "online": True, "node_id": "survival", "total_seconds": 125}]})
+            if path == "/api/v1/bindings" and request.method == "GET":
+                return httpx.Response(200, json={"items": [{"player": {"name": "Steve", "identity_mode": "offline"}, "owner": {"platform": "astrbot.aiocqhttp", "scope": "qq_main", "id": "USER_42"}}]})
+            if path == "/api/v1/bindings/main/Steve" and request.method == "DELETE":
+                return httpx.Response(200, json={"removed": True})
+            if path == "/api/v1/groups/main/blacklist" and request.method == "GET":
+                return httpx.Response(200, json={"items": [{"player_name": "Griefer", "reason": "spam"}]})
+            if path == "/api/v1/groups/main/blacklist" and request.method == "POST":
+                return httpx.Response(201, json={"ok": True})
+            if path == "/api/v1/groups/main/blacklist/Griefer" and request.method == "DELETE":
+                return httpx.Response(200, json={"removed": True})
+            if path == "/api/v1/inventory":
+                return httpx.Response(200, json={"player": {"name": "Steve"}, "captured_at": "2026-12-31T10:00:00Z", "data": {"items": [{"slot": 0, "id": "minecraft:bread", "count": 5}]}})
+            if path == "/api/v1/nodes/survival/actions":
+                body = json.loads(request.content.decode())
+                if body["type"] == "tps.read":
+                    return httpx.Response(200, json={"result": {"tps": 20.0, "mspt": 8.4, "online_players": 1, "max_players": 20}})
+                return httpx.Response(200, json={"result": {"ok": True}})
+            if path.startswith("/api/v1/rendering/providers/"):
+                return httpx.Response(200, json={"network_id": "main", "player": {"name": "Steve"}, "servers": [{"node_id": "survival", "tps": 20.0}]})
+            if path == "/api/v1/renders":
+                return httpx.Response(201, json={"resource_id": "img-1"})
+            if path == "/api/v1/renders/resources/img-1":
+                return httpx.Response(200, content=b"\x89PNG\r\n\x1a\n", headers={"content-type": "image/png"})
+            return httpx.Response(404)
+
+        plugin = self._make_plugin(
+            {
+                "base_url": "http://127.0.0.1:8080",
+                "enable_write_actions": True,
+                "enable_admin_commands": True,
+                "enable_llm_tools": True,
+            },
+            handler,
+        )
+        try:
+            ev = FakeEvent(sender_id="ADMIN", admin=True, message_str="/sbu kick Steve bad behavior")
+            self.assertIn("ShitBotUltra", [r async for r in plugin.cmd_help(ev)][0]["text"])
+            self.assertIn("qq_main:GroupMessage:999", [r async for r in plugin.cmd_umo(ev)][0]["text"])
+            self.assertIn("1.0.0", [r async for r in plugin.cmd_status(ev)][0]["text"])
+            self.assertIn("主服", [r async for r in plugin.cmd_groups(ev)][0]["text"])
+            self.assertIn("Steve", [r async for r in plugin.cmd_online(ev)][0]["text"])
+            self.assertIn("Steve", [r async for r in plugin.cmd_players(ev)][0]["text"])
+            self.assertIn("Steve", [r async for r in plugin.cmd_bindings(ev)][0]["text"])
+            self.assertIn("minecraft:bread x5", [r async for r in plugin.cmd_inventory(ev, "Steve")][0]["text"])
+            self.assertIn("TPS: 20.00", [r async for r in plugin.cmd_tps(ev)][0]["text"])
+
+            # Render returns image chain when Core rendering succeeds
+            img_out = [r async for r in plugin.cmd_render(ev, "profile", "Steve")][0]
+            self.assertEqual(img_out["kind"], "chain")
+            self.assertTrue(img_out["chain"][0].data.startswith(b"\x89PNG"))
+
+            self.assertIn("已解绑", [r async for r in plugin.cmd_unbind(ev, "Steve")][0]["text"])
+            self.assertIn("Griefer", [r async for r in plugin.cmd_blacklist(ev, "list")][0]["text"])
+            self.assertIn("已加入黑名单", [r async for r in plugin.cmd_blacklist(FakeEvent(admin=True, message_str="/sbu blacklist add Griefer griefing"), "add", "Griefer", "griefing")][0]["text"])
+            self.assertIn("已移出黑名单", [r async for r in plugin.cmd_blacklist(ev, "remove", "Griefer")][0]["text"])
+            self.assertIn("踢出请求", [r async for r in plugin.cmd_kick(ev, "Steve", "bad")][0]["text"])
+            self.assertIn("执行命令", [r async for r in plugin.cmd_console(FakeEvent(admin=True, message_str="/sbu cmd /list"), "/list")][0]["text"])
+
+            # All read-only LLM tools work
+            self.assertIn("1.0.0", await plugin.tool_get_status(ev))
+            self.assertIn("主服", await plugin.tool_list_groups(ev))
+            self.assertIn("Steve", await plugin.tool_list_online_players(ev))
+            self.assertIn("Steve", await plugin.tool_list_bindings(ev))
+            self.assertIn("minecraft:bread x5", await plugin.tool_get_inventory(ev, "Steve"))
+
+            # Disabled LLM tools refuse queries cleanly
+            plugin.config["enable_llm_tools"] = False
+            self.assertIn("禁用", await plugin.tool_get_status(ev))
+            self.assertIn("禁用", await plugin.tool_list_groups(ev))
+            self.assertIn("禁用", await plugin.tool_list_online_players(ev))
+            self.assertIn("禁用", await plugin.tool_list_bindings(ev))
+            self.assertIn("禁用", await plugin.tool_get_inventory(ev, "Steve"))
+            self.assertIn("禁用", await plugin.tool_get_server_tps(ev))
         finally:
             await plugin.terminate()
 
