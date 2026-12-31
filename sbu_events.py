@@ -207,6 +207,14 @@ class SBUEventSubscriber:
             return [f"[SBU] 游戏节点已连接：{data.get('node_id', '?')}"]
         if event_type == "node.disconnected" and self._options.notify_node_events:
             return [f"[SBU] 游戏节点已断开：{data.get('node_id', '?')}"]
+        if event_type == "node.incompatible" and (self._options.notify_error_events or self._options.notify_node_events):
+            compat = data.get("compatibility") if isinstance(data.get("compatibility"), dict) else {}
+            msg = compat.get("message") or data.get("message") or "版本不兼容，请更新 MC API 或插件"
+            return [f"[SBU 告警] 游戏节点版本不兼容（{data.get('node_id', '?')}）：{msg}"]
+        if event_type == "node.outdated" and self._options.notify_node_events:
+            compat = data.get("compatibility") if isinstance(data.get("compatibility"), dict) else {}
+            msg = compat.get("message") or data.get("message") or "检测到新版本可用"
+            return [f"[SBU] 游戏节点版本可更新（{data.get('node_id', '?')}）：{msg}"]
         if event_type == "players.changed" and self._options.notify_player_events:
             network_id = str(data.get("network_id") or "")
             if not network_id:
